@@ -37,7 +37,8 @@ public struct AccessoryPowerSourceAdapter: Sendable {
         }
     }
 
-    public func fetch(observedAt: Date = Date()) throws -> [BatteryReading] {
-        PowerSourceParser.readings(from: try fetchDescriptions(), observedAt: observedAt)
+    /// All accessory power sources with their identity fields (all nearby sets).
+    public func fetchEntries(observedAt: Date = Date()) throws -> [PowerSourceEntry] {
+        PowerSourceParser.entries(from: try fetchDescriptions(), observedAt: observedAt)
     }
 }

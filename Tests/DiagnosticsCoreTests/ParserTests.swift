@@ -190,6 +190,67 @@ final class PowerSourceParserTests: XCTestCase {
     }
 }
 
+/// Two AirPods sets publish power sources at the same time (observed in practice).
+final class PowerSourceSelectionTests: XCTestCase {
+    private func part(_ part: String, _ capacity: Int, id: String, group: String, name: String) -> [String: Any] {
+        ["Type": "Accessory Source", "Vendor ID": 76, "Part Identifier": part, "Current Capacity": capacity,
+         "Is Charging": true, "Accessory Identifier": id, "Group Identifier": group, "Name": name]
+    }
+
+    private var twoSets: [PowerSourceEntry] {
+        PowerSourceParser.entries(from: [
+            part("Left", 1, id: "00000000-0000-0000-0000-000000000001", group: "G1", name: "Test AirPods"),
+            part("Right", 100, id: "00000000-0000-0000-0000-000000000001", group: "G1", name: "Test AirPods"),
+            part("Case", 100, id: "00000000-0000-0000-0000-000000000001", group: "G1", name: "Test AirPods Case"),
+            part("Left", 80, id: "00000000-0000-0000-0000-000000000099", group: "G2", name: "Other AirPods Pro"),
+            part("Right", 81, id: "00000000-0000-0000-0000-000000000099", group: "G2", name: "Other AirPods Pro"),
+        ], observedAt: Date())
+    }
+
+    func testSelectsSetByLearnedIdentifier() {
+        let readings = PowerSourceParser.select(twoSets, deviceName: nil, deviceIdentifiers: ["00000000-0000-0000-0000-000000000001"])
+        XCTAssertEqual(readings.map(\.percent), [1, 100, 100])
+    }
+
+    func testSelectsSetByNameWhenIdentifierUnknown() {
+        let readings = PowerSourceParser.select(twoSets, deviceName: "Other AirPods Pro", deviceIdentifiers: [])
+        XCTAssertEqual(readings.map(\.percent), [80, 81])
+    }
+
+    func testAmbiguousSetsReturnNothingRatherThanGuessing() {
+        XCTAssertTrue(PowerSourceParser.select(twoSets, deviceName: nil, deviceIdentifiers: []).isEmpty)
+        XCTAssertTrue(PowerSourceParser.select(twoSets, deviceName: "Unknown name", deviceIdentifiers: []).isEmpty)
+    }
+
+    func testSingleSetWithoutAnyHintIsUsed() {
+        let one = twoSets.filter { $0.groupIdentifier == "G1" }
+        XCTAssertEqual(PowerSourceParser.select(one, deviceName: nil, deviceIdentifiers: []).count, 3)
+    }
+}
+
+/// Choosing which AirPods set is diagnosed.
+final class TargetSelectionTests: XCTestCase {
+    private let ours = ProfiledDevice(name: "Test AirPods", address: "AA:BB:CC:DD:EE:01", isConnected: false,
+                                      vendorID: "0x004C", serialNumberLeft: "L1", serialNumberRight: "R1")
+    private let other = ProfiledDevice(name: "Other AirPods Pro", address: "AA:BB:CC:DD:EE:99", isConnected: true,
+                                       vendorID: "0x004C", serialNumberLeft: "L2", serialNumberRight: "R2")
+
+    func testChosenSetStaysEvenWhenAnotherSetConnects() {
+        let snapshot = InspectionSnapshot(capturedAt: Date(), profiledDevices: [ours, other], targetAddress: "aa:bb:cc:dd:ee:01")
+        XCTAssertEqual(snapshot.primaryAirPods?.name, "Test AirPods")
+    }
+
+    func testDefaultPrefersConnectedSet() {
+        let snapshot = InspectionSnapshot(capturedAt: Date(), profiledDevices: [ours, other])
+        XCTAssertEqual(snapshot.primaryAirPods?.name, "Other AirPods Pro")
+    }
+
+    func testForgottenTargetMeansNotPairedInsteadOfSwitchingSets() {
+        let snapshot = InspectionSnapshot(capturedAt: Date(), profiledDevices: [other], targetAddress: "AA:BB:CC:DD:EE:01")
+        XCTAssertNil(snapshot.primaryAirPods, "Must not silently fall back to another set")
+    }
+}
+
 final class ModelCatalogTests: XCTestCase {
     func testAirPods4ANCPartsAreOneFamily() {
         let verdict = ModelCatalog.check(DeclaredModels(left: "A3056", right: "a3055 ", chargingCase: "A3059"))

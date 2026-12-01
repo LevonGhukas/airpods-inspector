@@ -7,6 +7,8 @@ let usage = """
 Usage: airpods-inspector-cli [options]
 
   --hours N          Hours of unified-log history to analyse (default 72)
+  --device ADDRESS   Bluetooth address of the AirPods set to diagnose, if the Mac knows several
+                     (default: the connected set, otherwise the first one)
   --json PATH        Write the JSON report to PATH
   --html PATH        Write the HTML report to PATH
   --redact           Replace device names, Bluetooth addresses and serial numbers in exported files
@@ -29,6 +31,7 @@ struct Options {
     var verbose = false
     var models = DeclaredModels()
     var earbudStatus: Component?
+    var deviceAddress: String?
 }
 
 func parseOptions() -> Options {
@@ -50,6 +53,7 @@ func parseOptions() -> Options {
                 exit(2)
             }
             options.hours = hours
+        case "--device": options.deviceAddress = value(for: flag).uppercased()
         case "--json": options.jsonPath = value(for: flag)
         case "--html": options.htmlPath = value(for: flag)
         case "--redact": options.redact = true
@@ -84,7 +88,11 @@ let options = parseOptions()
 let progress = "Collecting data (\(String(format: "%g", options.hours)) h of log history; this can take a minute)…\n"
 if options.earbudStatus == nil { print(progress, terminator: "") } else { FileHandle.standardError.write(Data(progress.utf8)) }
 
-let snapshot = await Inspector().inspect(logHistory: options.hours * 3600)
+let snapshot = await Inspector().inspect(logHistory: options.hours * 3600, preferredAddress: options.deviceAddress)
+if snapshot.airPodsDevices.count > 1 {
+    let list = snapshot.airPodsDevices.map { "\($0.address ?? "?")  \($0.name)\($0.address?.uppercased() == snapshot.targetAddress ? "  ← inspected" : "")" }
+    FileHandle.standardError.write(Data("This Mac knows \(snapshot.airPodsDevices.count) AirPods sets (choose with --device):\n  \(list.joined(separator: "\n  "))\n".utf8))
+}
 let context = DiagnosticContext(snapshot: snapshot, declaredModels: options.models)
 
 // MARK: Machine-readable earbud status (used by scripts/clean-slate.sh)

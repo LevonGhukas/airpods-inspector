@@ -126,12 +126,16 @@ public struct InspectionSnapshot: Codable, Sendable {
     public var powerSourceReadings: [BatteryReading]
     public var log: LogObservations
     public var sourceStatuses: [SourceStatus]
+    /// Bluetooth address of the AirPods set being diagnosed. When set, only that set is used, even if
+    /// it is no longer paired (then `primaryAirPods` is nil, which correctly means "not paired").
+    public var targetAddress: String?
 
     public init(
         capturedAt: Date, profiledDevices: [ProfiledDevice] = [], pairedDevices: [PairedBluetoothDevice] = [],
         powerSourceReadings: [BatteryReading] = [], log: LogObservations = LogObservations(),
-        sourceStatuses: [SourceStatus] = []
+        sourceStatuses: [SourceStatus] = [], targetAddress: String? = nil
     ) {
+        self.targetAddress = targetAddress?.uppercased()
         self.capturedAt = capturedAt
         self.profiledDevices = profiledDevices
         self.pairedDevices = pairedDevices
@@ -140,9 +144,19 @@ public struct InspectionSnapshot: Codable, Sendable {
         self.sourceStatuses = sourceStatuses
     }
 
-    /// The AirPods set being diagnosed: the connected one if any, otherwise the first known.
+    /// All AirPods-family sets this Mac knows.
+    public var airPodsDevices: [ProfiledDevice] { profiledDevices.filter(\.looksLikeAirPods) }
+
+    /// The AirPods set being diagnosed: the target set if one was chosen, otherwise the default choice.
     public var primaryAirPods: ProfiledDevice? {
-        let candidates = profiledDevices.filter(\.looksLikeAirPods)
-        return candidates.first(where: \.isConnected) ?? candidates.first
+        if let targetAddress {
+            return airPodsDevices.first { $0.address?.uppercased() == targetAddress }
+        }
+        return Self.defaultTarget(in: airPodsDevices)
+    }
+
+    /// Default when the user has not chosen: the connected set if any, otherwise the first known.
+    public static func defaultTarget(in devices: [ProfiledDevice]) -> ProfiledDevice? {
+        devices.first(where: \.isConnected) ?? devices.first
     }
 }

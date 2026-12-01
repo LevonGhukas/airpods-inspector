@@ -17,6 +17,11 @@ final class AppModel {
     var lastError: String?
 
     // MARK: Settings (persisted)
+    /// Bluetooth address of the AirPods set to diagnose. Remembered, so the app never silently
+    /// switches to another set that connects later.
+    var selectedDeviceAddress: String? {
+        didSet { UserDefaults.standard.set(selectedDeviceAddress, forKey: Keys.selectedDeviceAddress) }
+    }
     var historyHours: Double {
         didSet { UserDefaults.standard.set(historyHours, forKey: Keys.historyHours) }
     }
@@ -69,9 +74,11 @@ final class AppModel {
     private enum Keys {
         static let historyHours = "historyHours"
         static let declaredModels = "declaredModels"
+        static let selectedDeviceAddress = "selectedDeviceAddress"
     }
 
     init() {
+        selectedDeviceAddress = UserDefaults.standard.string(forKey: Keys.selectedDeviceAddress)
         let storedHours = UserDefaults.standard.double(forKey: Keys.historyHours)
         historyHours = storedHours > 0 ? storedHours : 72
         if let data = UserDefaults.standard.data(forKey: Keys.declaredModels),
@@ -106,7 +113,16 @@ final class AppModel {
         statusMessage = "Reading \(String(format: "%g", window)) h of Bluetooth logs…"
         defer { isLoading = false }
 
-        let fresh = await inspector.inspect(logHistory: window * 3600)
+        var fresh = await inspector.inspect(logHistory: window * 3600, preferredAddress: selectedDeviceAddress)
+        // A remembered set that this Mac no longer knows at all (and no clean slate in progress):
+        // fall back to the default choice instead of showing nothing.
+        if fresh.primaryAirPods == nil, cleanSlate == nil, selectedDeviceAddress != nil, !fresh.airPodsDevices.isEmpty {
+            selectedDeviceAddress = nil
+            fresh = await inspector.inspect(logHistory: window * 3600, preferredAddress: nil)
+        }
+        if selectedDeviceAddress == nil {
+            selectedDeviceAddress = fresh.targetAddress
+        }
         snapshot = fresh
         rerunEngine()
         let unavailable = fresh.sourceStatuses.filter { !$0.available }
@@ -129,14 +145,15 @@ final class AppModel {
         let now = Date()
         // Overlap by a minute so events logged slightly late are not missed (duplicates are merged away).
         let since = (current.log.queriedTo ?? now.addingTimeInterval(-300)).addingTimeInterval(-60)
-        async let logResult = inspector.fetchLog(
-            from: since, to: nil, deviceAddress: current.primaryAirPods?.address,
+        let (log, logStatus) = await inspector.fetchLog(
+            from: since, to: nil, deviceAddress: current.targetAddress ?? current.primaryAirPods?.address,
             knownDeviceIdentifiers: Set(current.log.deviceIdentifiers))
-        async let powerResult = inspector.fetchPowerSources(observedAt: now)
-        let (log, logStatus) = await logResult
-        let (power, powerStatus) = await powerResult
-
         current.log.merge(log)
+        // After the merge, so identifiers learned in this window help match the power sources.
+        let (power, powerStatus) = await inspector.fetchPowerSources(
+            observedAt: Date(), deviceName: current.primaryAirPods?.name,
+            deviceIdentifiers: Set(current.log.deviceIdentifiers))
+
         current.powerSourceReadings = power
         current.capturedAt = now
         current.sourceStatuses = current.sourceStatuses
@@ -283,6 +300,24 @@ final class AppModel {
         contactTestResult = test.analyze(context)
     }
 
+    // MARK: - Device selection
+
+    /// AirPods sets this Mac knows, for the picker.
+    var knownAirPods: [ProfiledDevice] { snapshot?.airPodsDevices ?? [] }
+
+    func selectDevice(address: String) async {
+        guard address.uppercased() != selectedDeviceAddress?.uppercased() else { return }
+        stopMonitoring()
+        stopWatch()
+        cancelContactTest()
+        cancelCleanSlate()
+        recoveryBaselines = [:]
+        recoveryChecks = [:]
+        monitoringSamples = []
+        selectedDeviceAddress = address.uppercased()
+        await refresh()
+    }
+
     // MARK: - Clean slate
 
     func startCleanSlate() async {
@@ -327,10 +362,15 @@ final class AppModel {
         }.value
         switch result {
         case .success(let devices):
-            if devices.contains(where: \.looksLikeAirPods) {
-                cleanSlateMessage = "The Mac still lists the AirPods. Forget them in System Settings › Bluetooth and check again."
+            // Check this specific set: other AirPods paired with the Mac must not block or fake the result.
+            let target = selectedDeviceAddress?.uppercased()
+            let stillListed = devices.contains { $0.looksLikeAirPods && $0.address?.uppercased() == target }
+            if target == nil {
+                cleanSlateMessage = "No AirPods set is selected. Choose the set in the toolbar first."
+            } else if stillListed {
+                cleanSlateMessage = "The Mac still lists these AirPods. Forget them in System Settings › Bluetooth and check again."
             } else {
-                markCleanSlate(.forgetOnMac, .done, note: "Verified: no AirPods paired with this Mac.")
+                markCleanSlate(.forgetOnMac, .done, note: "Verified: the selected AirPods are no longer paired with this Mac.")
             }
         case .failure(let error):
             cleanSlateMessage = "Could not check: \(error.localizedDescription)"

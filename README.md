@@ -79,6 +79,10 @@ swift run airpods-inspector-cli --hours 144 --models A3056,A3055,A3059 \
     --json report.json --html report.html --redact --verbose
 ```
 
+If the Mac knows several AirPods sets, the app shows an **Inspecting:** picker in the toolbar (the choice is
+remembered), and the CLI takes `--device <Bluetooth address>`. Batteries and log events of other sets are
+filtered out.
+
 `--earbud-status left` prints machine-readable `key=value` lines (`radio=heard|not-heard|no-data`,
 `aacp_state=…`) with exit code 0 (heard), 3 (paired, not heard) or 4 (not paired).
 

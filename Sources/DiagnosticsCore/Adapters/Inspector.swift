@@ -16,7 +16,9 @@ public struct Inspector: Sendable {
     }
 
     /// Full inspection: device info, current batteries, and `logHistory` seconds of log events.
-    public func inspect(logHistory: TimeInterval, now: Date = Date()) async -> InspectionSnapshot {
+    /// - Parameter preferredAddress: the AirPods set to diagnose. If nil, the connected set (or the first
+    ///   known one) is chosen. If given, it is kept even when that set is not paired any more.
+    public func inspect(logHistory: TimeInterval, preferredAddress: String? = nil, now: Date = Date()) async -> InspectionSnapshot {
         var snapshot = InspectionSnapshot(capturedAt: now)
 
         // 1. system_profiler first: it provides the Bluetooth address used to filter log events.
@@ -36,11 +38,13 @@ public struct Inspector: Sendable {
                 kind: .systemProfiler, available: false, itemCount: 0,
                 detail: error.localizedDescription, checkedAt: now))
         }
-        let address = snapshot.primaryAirPods?.address
+        snapshot.targetAddress = preferredAddress?.uppercased()
+            ?? InspectionSnapshot.defaultTarget(in: snapshot.airPodsDevices)?.address?.uppercased()
+        let address = snapshot.targetAddress
+        let deviceName = snapshot.primaryAirPods?.name
 
-        // 2. Log history and power sources in parallel (both are blocking calls).
+        // 2. Log history (slow) in the background while IOBluetooth runs on the main thread.
         async let logResult = fetchLog(from: now.addingTimeInterval(-logHistory), to: nil, deviceAddress: address)
-        async let powerResult = fetchPowerSources(observedAt: now)
 
         // 3. IOBluetooth must be used from the main thread.
         let paired = await MainActor.run { bluetooth.pairedDevices() }
@@ -53,7 +57,10 @@ public struct Inspector: Sendable {
         snapshot.log = log
         snapshot.sourceStatuses.append(logStatus)
 
-        let (power, powerStatus) = await powerResult
+        // 4. Power sources last: matching them to the set needs the device UUIDs learned from the log.
+        //    Time-stamped when actually read, which is after the (possibly long) log scan.
+        let (power, powerStatus) = await fetchPowerSources(
+            observedAt: Date(), deviceName: deviceName, deviceIdentifiers: Set(log.deviceIdentifiers))
         snapshot.powerSourceReadings = power
         snapshot.sourceStatuses.append(powerStatus)
 
@@ -83,17 +90,23 @@ public struct Inspector: Sendable {
         }
     }
 
-    public func fetchPowerSources(observedAt: Date) async -> ([BatteryReading], SourceStatus) {
+    /// Current batteries of the inspected set only (other nearby sets are filtered out).
+    public func fetchPowerSources(
+        observedAt: Date, deviceName: String?, deviceIdentifiers: Set<String>
+    ) async -> ([BatteryReading], SourceStatus) {
         let result = await Task.detached { [powerSources] in
-            Result { try powerSources.fetch(observedAt: observedAt) }
+            Result { try powerSources.fetchEntries(observedAt: observedAt) }
         }.value
         switch result {
-        case .success(let readings):
+        case .success(let entries):
+            let readings = PowerSourceParser.select(entries, deviceName: deviceName, deviceIdentifiers: deviceIdentifiers)
+            let sets = Set(entries.map { $0.groupIdentifier ?? $0.accessoryIdentifier ?? "?" }).count
             let parts = readings.map(\.component.displayName).joined(separator: ", ")
+            var detail = readings.isEmpty ? "No batteries published for the inspected set" : "Published for the inspected set: \(parts)"
+            if sets > 1 { detail += " (\(sets) sets published in total; others ignored)" }
             return (readings, SourceStatus(
                 kind: .accessoryPowerSources, available: true, itemCount: readings.count,
-                detail: readings.isEmpty ? "No accessory batteries published" : "Published: \(parts)",
-                checkedAt: observedAt))
+                detail: detail, checkedAt: observedAt))
         case .failure(let error):
             return ([], SourceStatus(
                 kind: .accessoryPowerSources, available: false, itemCount: 0,
