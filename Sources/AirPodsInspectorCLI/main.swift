@@ -1,0 +1,125 @@
+import DiagnosticsCore
+import Foundation
+
+// airpods-inspector-cli — read-only AirPods diagnostics from the terminal.
+
+let usage = """
+Usage: airpods-inspector-cli [options]
+
+  --hours N          Hours of unified-log history to analyse (default 72)
+  --json PATH        Write the JSON report to PATH
+  --html PATH        Write the HTML report to PATH
+  --redact           Replace device names, Bluetooth addresses and serial numbers in exported files
+  --models L,R,C     Model numbers printed on the left earbud, right earbud and case (e.g. A3056,A3055,A3059)
+  --verbose          Print every evidence line for every finding
+  -h, --help         Show this help
+
+This tool is read-only: it never pairs, resets, disconnects or reconfigures anything.
+"""
+
+struct Options {
+    var hours = 72.0
+    var jsonPath: String?
+    var htmlPath: String?
+    var redact = false
+    var verbose = false
+    var models = DeclaredModels()
+}
+
+func parseOptions() -> Options {
+    var options = Options()
+    var arguments = Array(CommandLine.arguments.dropFirst())
+    func value(for flag: String) -> String {
+        guard !arguments.isEmpty else {
+            FileHandle.standardError.write(Data("Missing value for \(flag)\n".utf8))
+            exit(2)
+        }
+        return arguments.removeFirst()
+    }
+    while !arguments.isEmpty {
+        let flag = arguments.removeFirst()
+        switch flag {
+        case "--hours":
+            guard let hours = Double(value(for: flag)), hours > 0 else {
+                FileHandle.standardError.write(Data("--hours needs a positive number\n".utf8))
+                exit(2)
+            }
+            options.hours = hours
+        case "--json": options.jsonPath = value(for: flag)
+        case "--html": options.htmlPath = value(for: flag)
+        case "--redact": options.redact = true
+        case "--verbose": options.verbose = true
+        case "--models":
+            let parts = value(for: flag).split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 3 else {
+                FileHandle.standardError.write(Data("--models expects three comma-separated values: LEFT,RIGHT,CASE\n".utf8))
+                exit(2)
+            }
+            options.models = DeclaredModels(left: parts[0], right: parts[1], chargingCase: parts[2])
+        case "-h", "--help":
+            print(usage)
+            exit(0)
+        default:
+            FileHandle.standardError.write(Data("Unknown option \(flag)\n\n\(usage)\n".utf8))
+            exit(2)
+        }
+    }
+    return options
+}
+
+let options = parseOptions()
+print("Collecting data (\(Int(options.hours)) h of log history; this can take a minute)…")
+
+let snapshot = await Inspector().inspect(logHistory: options.hours * 3600)
+let context = DiagnosticContext(snapshot: snapshot, declaredModels: options.models)
+let result = DiagnosticEngine().run(context)
+
+// MARK: Console summary
+
+print("\nDATA SOURCES")
+for status in snapshot.sourceStatuses {
+    print("  [\(status.available ? "ok" : "--")] \(status.kind.displayName) (\(status.kind.reliability.displayName)): \(status.detail)")
+}
+
+if let device = snapshot.primaryAirPods {
+    print("\nDEVICE")
+    print("  \(options.redact ? "[redacted]" : device.name) · \(snapshot.log.productName ?? device.productID ?? "?") · \(device.isConnected ? "connected" : "not connected") · firmware \(device.firmwareVersion ?? "n/a")")
+}
+
+print("\nCURRENT BATTERY (percentage only, not battery health)")
+for component in Component.allCases {
+    let current = context.currentBattery(for: component).map { "\($0.percent)% (\($0.source.displayName))" } ?? "not reported"
+    let last = context.readings(for: component).last.map { " · last log reading \($0.percent)% via \($0.sources?.summary ?? "-")" } ?? ""
+    print("  \(component.displayName.padding(toLength: 14, withPad: " ", startingAt: 0)) \(current)\(last)")
+}
+
+print("\nOVERALL: \(result.overall.displayName)\n")
+for finding in result.findings {
+    print("■ [\(finding.classification.displayName)] \(finding.title)  (confidence: \(finding.confidence.displayName))")
+    let evidence = options.verbose ? finding.evidence : Array(finding.evidence.prefix(2))
+    for item in evidence {
+        print("    · \(item.statement)")
+    }
+    if options.verbose {
+        print("    why: \(finding.rationale)")
+        for step in finding.nextSteps { print("    next: \(step)") }
+    }
+}
+
+// MARK: Export
+
+let report = ReportBuilder.build(snapshot: snapshot, result: result, declaredModels: options.models, monitoringSamples: [])
+let redactor = options.redact ? Redactor(snapshot: snapshot) : nil
+do {
+    if let path = options.jsonPath {
+        try ReportExporter.json(report, redactor: redactor).write(to: URL(fileURLWithPath: path))
+        print("\nJSON report written to \(path)")
+    }
+    if let path = options.htmlPath {
+        try ReportExporter.html(report, redactor: redactor).write(toFile: path, atomically: true, encoding: .utf8)
+        print("HTML report written to \(path)")
+    }
+} catch {
+    FileHandle.standardError.write(Data("Export failed: \(error.localizedDescription)\n".utf8))
+    exit(1)
+}

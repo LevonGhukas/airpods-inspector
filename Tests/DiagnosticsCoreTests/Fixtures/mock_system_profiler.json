@@ -1,0 +1,44 @@
+{
+  "SPBluetoothDataType": [
+    {
+      "controller_properties": {
+        "controller_address": "AA:BB:CC:DD:EE:00",
+        "controller_state": "attrib_on"
+      },
+      "device_connected": [
+        {
+          "Test AirPods": {
+            "device_address": "AA:BB:CC:DD:EE:01",
+            "device_batteryLevelCase": "100%",
+            "device_batteryLevelRight": "87%",
+            "device_caseVersion": "9B47",
+            "device_firmwareVersion": "9B47",
+            "device_minorType": "Headphones",
+            "device_productID": "0x201B",
+            "device_rssi": "-44",
+            "device_serialNumber": "MOCKSERIALSET",
+            "device_serialNumberLeft": "MOCKSERIALLEFT00",
+            "device_serialNumberRight": "MOCKSERIALRIGHT0",
+            "device_services": "0x980019 < HFP AVRCP A2DP AACP GATT ACL >",
+            "device_vendorID": "0x004C"
+          }
+        }
+      ],
+      "device_not_connected": [
+        {
+          "Test Phone": {
+            "device_address": "AA:BB:CC:DD:EE:02"
+          }
+        },
+        {
+          "Test Keyboard": {
+            "device_address": "AA:BB:CC:DD:EE:03",
+            "device_vendorID": "0x05AC",
+            "device_productID": "0x029C",
+            "device_batteryLevelMain": "55%"
+          }
+        }
+      ]
+    }
+  ]
+}
