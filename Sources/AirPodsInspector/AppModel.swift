@@ -40,6 +40,16 @@ final class AppModel {
     private(set) var recoveryBaselines: [String: RecoveryBaseline] = [:]
     private(set) var recoveryChecks: [String: RecoveryCheckResult] = [:]
 
+    // MARK: Overnight watch
+    var watchComponent: Component = .left
+    private(set) var watch: OvernightWatch?
+    private var watchTask: Task<Void, Never>?
+    private var sleepActivity: NSObjectProtocol?
+    var isWatching: Bool { watchTask != nil }
+    /// Seconds between checks during the watch.
+    let watchInterval: TimeInterval = 60
+    private var isUpdating = false
+
     private let inspector = Inspector()
 
     private enum Keys {
@@ -93,6 +103,10 @@ final class AppModel {
 
     /// Cheap update: current batteries + log events since the last scan. Used by monitoring and recovery checks.
     func incrementalUpdate() async {
+        // Monitoring, the overnight watch and recovery checks may all call this; one at a time.
+        guard !isUpdating else { return }
+        isUpdating = true
+        defer { isUpdating = false }
         guard var current = snapshot else {
             await refresh()
             return
@@ -155,6 +169,52 @@ final class AppModel {
         await incrementalUpdate()
         guard let context else { return }
         recoveryChecks[step.id] = RecoveryVerifier.check(baseline, against: context)
+    }
+
+    // MARK: - Overnight watch
+
+    func startWatch() {
+        guard watchTask == nil, let context else { return }
+        watch = OvernightWatch(component: watchComponent, context: context)
+        Notifier.requestPermission()
+        // Prevent idle sleep while watching. (Closing a MacBook's lid still sleeps it.)
+        sleepActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled],
+            reason: "Watching AirPods overnight")
+        watchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.incrementalUpdate()
+                self.evaluateWatch()
+                // Cancellation (Stop) interrupts the sleep; the loop condition then ends the task.
+                try? await Task.sleep(for: .seconds(self.watchInterval))
+            }
+        }
+    }
+
+    func stopWatch() {
+        watchTask?.cancel()
+        watchTask = nil
+        if let sleepActivity {
+            ProcessInfo.processInfo.endActivity(sleepActivity)
+        }
+        sleepActivity = nil
+        watch?.stop(at: Date())
+    }
+
+    private func evaluateWatch() {
+        guard var current = watch, let context else { return }
+        let event = current.update(with: context)
+        watch = current
+        guard let event else { return }
+        switch event.kind {
+        case .recovered:
+            Notifier.notify(title: "\(current.component.displayName) is responding", body: event.text)
+        case .changed:
+            Notifier.notify(title: "\(current.component.displayName): something changed", body: event.text)
+        case .dataResumed, .started, .stopped:
+            break   // logged in the app, not worth waking anyone up for
+        }
     }
 
     // MARK: - Export

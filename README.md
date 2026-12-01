@@ -23,6 +23,7 @@ Not affiliated with or endorsed by Apple. AirPods is a trademark of Apple Inc.
 | **Battery Timeline** | Battery history from the unified log (several days), with each point marked by **transport path**; live monitoring every 15–60 s |
 | **Diagnostics** | Every finding classified as `HEALTHY`, `WARNING`, `SUSPECTED HARDWARE FAILURE`, `SUSPECTED SOFTWARE/PAIRING ISSUE` or `INSUFFICIENT DATA`, each with evidence, rationale, possible explanations, confidence and next test |
 | **Recovery Assistant** | Apple's official steps (charge, clean, reset) plus an extended-charge step; records a baseline before each step and checks afterwards |
+| **Overnight Watch** | Checks every minute during a long (12–24 h) charge and sends a macOS notification the moment a non-responding earbud is heard over Bluetooth again; keeps the Mac from idle-sleeping while it runs |
 | **Data Sources** | Which interfaces worked, how reliable each one is, model-number entry, and the list of things macOS does not expose |
 
 Reports export as **JSON**, **HTML** and **PDF**, with an option to redact device names, Bluetooth
