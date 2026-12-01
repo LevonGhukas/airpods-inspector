@@ -7,6 +7,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case diagnostics = "Diagnostics"
     case recovery = "Recovery Assistant"
     case watch = "Overnight Watch"
+    case contactTest = "Contact Test"
     case sources = "Data Sources"
 
     var id: String { rawValue }
@@ -18,6 +19,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .diagnostics: "stethoscope"
         case .recovery: "list.bullet.clipboard"
         case .watch: "moon.stars"
+        case .contactTest: "bolt.horizontal.circle"
         case .sources: "externaldrive.connected.to.line.below"
         }
     }
@@ -48,6 +50,7 @@ struct ContentView: View {
                 case .diagnostics: DiagnosticsView()
                 case .recovery: RecoveryView()
                 case .watch: OvernightWatchView()
+                case .contactTest: ContactTestView()
                 case .sources: DataSourcesView()
                 }
             }

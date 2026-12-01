@@ -50,6 +50,13 @@ final class AppModel {
     let watchInterval: TimeInterval = 60
     private var isUpdating = false
 
+    // MARK: Contact test
+    var contactTestComponent: Component = .left
+    private(set) var contactTest: ContactTest?
+    private(set) var contactTestResult: ContactTestResult?
+    private var contactTestTask: Task<Void, Never>?
+    var isContactTestRunning: Bool { contactTestTask != nil }
+
     private let inspector = Inspector()
 
     private enum Keys {
@@ -215,6 +222,55 @@ final class AppModel {
         case .dataResumed, .started, .stopped:
             break   // logged in the app, not worth waking anyone up for
         }
+    }
+
+    // MARK: - Contact test
+
+    func startContactTest() {
+        guard contactTestTask == nil, snapshot != nil else { return }
+        contactTest = ContactTest(component: contactTestComponent, startedAt: Date())
+        contactTestResult = nil
+        // Poll quickly so each step's events are captured while the user handles the earbuds.
+        contactTestTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.incrementalUpdate()
+                // Cancellation interrupts the sleep; the loop condition then ends the task.
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    func advanceContactTest() {
+        guard var test = contactTest else { return }
+        test.advance(at: Date())
+        contactTest = test
+        if test.isFinished {
+            Task { await finishContactTest() }
+        }
+    }
+
+    func setContactLight(step: Int, _ light: CaseLight) {
+        contactTest?.lights[step] = light
+    }
+
+    func cancelContactTest() {
+        contactTestTask?.cancel()
+        contactTestTask = nil
+        contactTest = nil
+        contactTestResult = nil
+    }
+
+    private func finishContactTest() async {
+        contactTestTask?.cancel()
+        contactTestTask = nil
+        // Wait for a poll that may still be running, then read the last events of the test.
+        while isUpdating {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        await incrementalUpdate()
+        guard let test = contactTest, let context else { return }
+        contactTestResult = test.analyze(context)
     }
 
     // MARK: - Export
