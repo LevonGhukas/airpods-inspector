@@ -24,6 +24,7 @@ Not affiliated with or endorsed by Apple. AirPods is a trademark of Apple Inc.
 | **Diagnostics** | Every finding classified as `HEALTHY`, `WARNING`, `SUSPECTED HARDWARE FAILURE`, `SUSPECTED SOFTWARE/PAIRING ISSUE` or `INSUFFICIENT DATA`, each with evidence, rationale, possible explanations, confidence and next test |
 | **Recovery Assistant** | Apple's official steps (charge, clean, reset) plus an extended-charge step; records a baseline before each step and checks afterwards |
 | **Contact Test** | Guided 4-step test (both earbuds in → out → only one in): tells whether the case detects the earbud through its charging contacts, and whether the earbud's own radio starts. This separates a contact/case problem from a fault inside the earbud |
+| **Clean Slate** | Guided reset of every software layer (forget on Mac, verified; restart the Mac's Bluetooth service via the macOS admin dialog; forget on iPhone; reset and re-pair the AirPods), with before/after measurement and a verdict. Also available as `scripts/clean-slate.sh` |
 | **Overnight Watch** | Checks every minute during a long (12–24 h) charge and sends a macOS notification the moment a non-responding earbud is heard over Bluetooth again; keeps the Mac from idle-sleeping while it runs |
 | **Data Sources** | Which interfaces worked, how reliable each one is, model-number entry, and the list of things macOS does not expose |
 
@@ -77,6 +78,31 @@ swift run airpods-inspector-cli --hours 72
 swift run airpods-inspector-cli --hours 144 --models A3056,A3055,A3059 \
     --json report.json --html report.html --redact --verbose
 ```
+
+`--earbud-status left` prints machine-readable `key=value` lines (`radio=heard|not-heard|no-data`,
+`aacp_state=…`) with exit code 0 (heard), 3 (paired, not heard) or 4 (not paired).
+
+## Clean slate: rule out software and pairing causes
+
+```bash
+./scripts/clean-slate.sh left
+```
+
+Also available in the app (**Clean Slate** section). A guided, interactive script that resets every software layer between your AirPods and your devices,
+measuring the earbud **before and after**:
+
+1. records a "before" report;
+2. you forget the AirPods on this Mac (it opens System Settings and **verifies** they are gone);
+3. restarts the Mac's Bluetooth service (`sudo pkill bluetoothd`; all Bluetooth devices reconnect by themselves);
+4. you forget the AirPods on your iPhone/iPad and restart the iPhone;
+5. you reset the AirPods with the case (Apple's steps; the script records what the light did);
+6. you pair them again;
+7. checks whether the earbud is heard over Bluetooth, and writes a verdict plus before/after reports to `clean-slate-<time>/`.
+
+If the earbud is still silent after all of this, a software or pairing cause is ruled out as far as a user
+can rule it out, and a hardware fault inside the earbud is strongly indicated. Every step that changes
+something asks first; the script refuses to run non-interactively. It never deletes Bluetooth preference
+files, touches other devices' pairings, or sends anything to the AirPods.
 
 ## Using it to investigate a faulty earbud
 

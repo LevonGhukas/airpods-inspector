@@ -57,6 +57,13 @@ final class AppModel {
     private var contactTestTask: Task<Void, Never>?
     var isContactTestRunning: Bool { contactTestTask != nil }
 
+    // MARK: Clean slate
+    var cleanSlateComponent: Component = .left
+    private(set) var cleanSlate: CleanSlateSession?
+    /// Description of the clean-slate action in progress, if any.
+    private(set) var cleanSlateBusy: String?
+    private(set) var cleanSlateMessage: String?
+
     private let inspector = Inspector()
 
     private enum Keys {
@@ -90,15 +97,16 @@ final class AppModel {
 
     // MARK: - Actions
 
-    /// Full inspection (device info + log history).
-    func refresh() async {
+    /// Full inspection (device info + log history). `hours` overrides the configured window.
+    func refresh(hours: Double? = nil) async {
         guard !isLoading else { return }
         isLoading = true
         lastError = nil
-        statusMessage = "Reading \(Int(historyHours)) h of Bluetooth logs…"
+        let window = hours ?? historyHours
+        statusMessage = "Reading \(String(format: "%g", window)) h of Bluetooth logs…"
         defer { isLoading = false }
 
-        let fresh = await inspector.inspect(logHistory: historyHours * 3600)
+        let fresh = await inspector.inspect(logHistory: window * 3600)
         snapshot = fresh
         rerunEngine()
         let unavailable = fresh.sourceStatuses.filter { !$0.available }
@@ -121,7 +129,9 @@ final class AppModel {
         let now = Date()
         // Overlap by a minute so events logged slightly late are not missed (duplicates are merged away).
         let since = (current.log.queriedTo ?? now.addingTimeInterval(-300)).addingTimeInterval(-60)
-        async let logResult = inspector.fetchLog(from: since, to: nil, deviceAddress: current.primaryAirPods?.address)
+        async let logResult = inspector.fetchLog(
+            from: since, to: nil, deviceAddress: current.primaryAirPods?.address,
+            knownDeviceIdentifiers: Set(current.log.deviceIdentifiers))
         async let powerResult = inspector.fetchPowerSources(observedAt: now)
         let (log, logStatus) = await logResult
         let (power, powerStatus) = await powerResult
@@ -271,6 +281,110 @@ final class AppModel {
         await incrementalUpdate()
         guard let test = contactTest, let context else { return }
         contactTestResult = test.analyze(context)
+    }
+
+    // MARK: - Clean slate
+
+    func startCleanSlate() async {
+        cleanSlate = CleanSlateSession(component: cleanSlateComponent, startedAt: Date())
+        cleanSlateMessage = nil
+        cleanSlateBusy = "Measuring the earbud before the clean slate…"
+        defer { cleanSlateBusy = nil }
+        await refresh(hours: 1)
+        guard let context else { return }
+        cleanSlate?.recordBefore(EarbudStatus(component: cleanSlateComponent, context: context))
+    }
+
+    func cancelCleanSlate() {
+        cleanSlate = nil
+        cleanSlateMessage = nil
+    }
+
+    func markCleanSlate(_ step: CleanSlateSession.Step, _ state: CleanSlateSession.StepState, note: String? = nil) {
+        cleanSlate?.mark(step, state, note: note)
+        cleanSlateMessage = nil
+    }
+
+    func setResetResult(completed: Bool, note: String) {
+        cleanSlate?.resetCompleted = completed
+        markCleanSlate(.resetAirPods, .done, note: completed ? "Light flashed amber, then white (completed)." : "Did not complete. Light: \(note.isEmpty ? "not described" : note)")
+    }
+
+    func openBluetoothSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings"),
+              NSWorkspace.shared.open(url) else {
+            cleanSlateMessage = "Could not open System Settings. Open System Settings › Bluetooth manually."
+            return
+        }
+    }
+
+    /// Checks with system_profiler that the AirPods are no longer paired with this Mac.
+    func verifyForgottenOnMac() async {
+        cleanSlateBusy = "Checking whether the Mac still lists the AirPods…"
+        defer { cleanSlateBusy = nil }
+        let result = await Task.detached { [inspector] in
+            Result { try inspector.systemProfiler.fetch() }
+        }.value
+        switch result {
+        case .success(let devices):
+            if devices.contains(where: \.looksLikeAirPods) {
+                cleanSlateMessage = "The Mac still lists the AirPods. Forget them in System Settings › Bluetooth and check again."
+            } else {
+                markCleanSlate(.forgetOnMac, .done, note: "Verified: no AirPods paired with this Mac.")
+            }
+        case .failure(let error):
+            cleanSlateMessage = "Could not check: \(error.localizedDescription)"
+        }
+    }
+
+    /// Restarts the Mac's Bluetooth daemon. macOS shows its own administrator password dialog;
+    /// the password never passes through this app. launchd restarts bluetoothd automatically.
+    func restartBluetoothService() async {
+        cleanSlateBusy = "Restarting the Mac's Bluetooth service…"
+        defer { cleanSlateBusy = nil }
+        let (status, errorText) = await Task.detached { () -> (Int32, String) in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            process.arguments = ["-e", "do shell script \"/usr/bin/pkill bluetoothd\" with administrator privileges"]
+            let errorPipe = Pipe()
+            process.standardError = errorPipe
+            process.standardOutput = Pipe()
+            do {
+                try process.run()
+            } catch {
+                return (-1, error.localizedDescription)
+            }
+            process.waitUntilExit()
+            let text = String(decoding: errorPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            return (process.terminationStatus, text)
+        }.value
+
+        if status == 0 {
+            // Give bluetoothd time to come back before the next step.
+            try? await Task.sleep(for: .seconds(10))
+            markCleanSlate(.restartBluetooth, .done, note: "bluetoothd restarted.")
+        } else if errorText.contains("-128") || errorText.localizedCaseInsensitiveContains("cancel") {
+            cleanSlateMessage = "Cancelled in the password dialog. Nothing was changed."
+        } else {
+            markCleanSlate(.restartBluetooth, .failed, note: "Restart failed: \(errorText.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+    }
+
+    /// Final measurement: fresh device info, then up to 2 minutes of polling for radio contact
+    /// that happened after re-pairing.
+    func measureCleanSlateAfter() async {
+        guard let session = cleanSlate else { return }
+        cleanSlateBusy = "Measuring for up to 2 minutes. Keep the case lid open next to the Mac…"
+        defer { cleanSlateBusy = nil }
+        let since = session.pairedAgainAt ?? session.startedAt
+        await refresh(hours: 1)
+        for _ in 0..<12 {
+            if let context, EarbudStatus(component: session.component, context: context, since: since).radio == .heard { break }
+            try? await Task.sleep(for: .seconds(10))
+            await incrementalUpdate()
+        }
+        guard let context else { return }
+        cleanSlate?.recordAfter(EarbudStatus(component: session.component, context: context, since: since))
     }
 
     // MARK: - Export

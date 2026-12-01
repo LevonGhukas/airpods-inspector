@@ -21,3 +21,6 @@ airpods-report-*
 
 # Local assistant instructions (not part of the public project)
 CLAUDE.md
+
+# Clean-slate run folders (reports contain device identifiers)
+clean-slate-*/

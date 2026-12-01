@@ -8,6 +8,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case recovery = "Recovery Assistant"
     case watch = "Overnight Watch"
     case contactTest = "Contact Test"
+    case cleanSlate = "Clean Slate"
     case sources = "Data Sources"
 
     var id: String { rawValue }
@@ -20,6 +21,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .recovery: "list.bullet.clipboard"
         case .watch: "moon.stars"
         case .contactTest: "bolt.horizontal.circle"
+        case .cleanSlate: "arrow.counterclockwise.circle"
         case .sources: "externaldrive.connected.to.line.below"
         }
     }
@@ -37,7 +39,7 @@ struct ContentView: View {
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210)
             .safeAreaInset(edge: .bottom) {
-                Label("Read-only: never pairs, resets or changes anything", systemImage: "lock")
+                Label("Read-only, except the confirmed steps in Clean Slate", systemImage: "lock")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(10)
@@ -51,6 +53,7 @@ struct ContentView: View {
                 case .recovery: RecoveryView()
                 case .watch: OvernightWatchView()
                 case .contactTest: ContactTestView()
+                case .cleanSlate: CleanSlateView()
                 case .sources: DataSourcesView()
                 }
             }
