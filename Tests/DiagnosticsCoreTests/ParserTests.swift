@@ -45,6 +45,28 @@ final class UnifiedLogParserTests: XCTestCase {
         XCTAssertEqual(unfiltered.connectionEvents.filter { $0.kind == .aclDisconnect }.count, 2)
     }
 
+    func testSecondAirPodsSetIsNotMixedIn() throws {
+        // Regression: another AirPods set near the Mac reported "Left: Charging" over AACP and was
+        // counted as the inspected set's left earbud. Messages that carry only a UUID must be
+        // attributed via the UUID→address mapping learned from battery lines.
+        let (obs, _) = try parsedFixture()
+        XCTAssertFalse(obs.aacpReports.contains { $0.level == 100 }, "AACP report of the other set leaked in")
+        XCTAssertFalse(obs.budStates.contains { $0.secondaryState == "in case" }, "Bud state of the other set leaked in")
+        XCTAssertFalse(obs.batteryReadings.contains { $0.component == .left && $0.percent == 100 })
+        XCTAssertFalse(obs.batteryReadings.contains { $0.percent == 77 }, "Unattributable line must not count")
+        XCTAssertEqual(obs.deviceIdentifiers, ["00000000-0000-0000-0000-000000000001"])
+    }
+
+    func testKnownIdentifiersFilterShortWindowsWithoutBatteryLines() {
+        // A 1-minute window may contain an AACP report but no battery line to learn the mapping from.
+        let parser = UnifiedLogParser(deviceAddress: "AA:BB:CC:DD:EE:01",
+                                      knownDeviceIdentifiers: ["00000000-0000-0000-0000-000000000001"])
+        let other = parser.parse(message: "Update with AACP battery info[00000000-0000-0000-0000-000000000099]: id-4(Left) level-100 state-1(Charging) status-1(Good)", at: Date())
+        XCTAssertTrue(other.aacpReports.isEmpty)
+        let ours = parser.parse(message: "Update with AACP battery info[00000000-0000-0000-0000-000000000001]: id-4(Left) level-0 state-4(Disconnected) status-1(Good)", at: Date())
+        XCTAssertEqual(ours.aacpReports.count, 1)
+    }
+
     func testDeviceLastSeenTimestampIsParsedAsUTC() throws {
         let (obs, _) = try parsedFixture()
         let left = try XCTUnwrap(obs.batteryReadings.first { $0.component == .left })

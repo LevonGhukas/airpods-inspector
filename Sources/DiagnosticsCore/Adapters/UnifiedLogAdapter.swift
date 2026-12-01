@@ -28,7 +28,9 @@ public struct UnifiedLogAdapter: Sendable {
         """
 
     /// Fetches and parses events between `start` and `end` (default: now).
-    public func fetch(from start: Date, to end: Date? = nil, deviceAddress: String?) throws -> LogObservations {
+    public func fetch(
+        from start: Date, to end: Date? = nil, deviceAddress: String?, knownDeviceIdentifiers: Set<String> = []
+    ) throws -> LogObservations {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"   // `log show --start` takes local time.
@@ -41,7 +43,7 @@ public struct UnifiedLogAdapter: Sendable {
 
         // Large windows (several days) can take minutes to scan.
         let data = try runner.run("/usr/bin/log", arguments: arguments, timeout: 900)
-        var observations = UnifiedLogParser(deviceAddress: deviceAddress).parse(ndjson: data).observations
+        var observations = UnifiedLogParser(deviceAddress: deviceAddress, knownDeviceIdentifiers: knownDeviceIdentifiers).parse(ndjson: data).observations
         observations.queriedFrom = start
         observations.queriedTo = end ?? Date()
         return observations

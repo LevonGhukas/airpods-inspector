@@ -61,10 +61,12 @@ public struct Inspector: Sendable {
         return snapshot
     }
 
-    public func fetchLog(from start: Date, to end: Date?, deviceAddress: String?) async -> (LogObservations, SourceStatus) {
+    public func fetchLog(
+        from start: Date, to end: Date?, deviceAddress: String?, knownDeviceIdentifiers: Set<String> = []
+    ) async -> (LogObservations, SourceStatus) {
         let checkedAt = Date()
         let result = await Task.detached { [unifiedLog] in
-            Result { try unifiedLog.fetch(from: start, to: end, deviceAddress: deviceAddress) }
+            Result { try unifiedLog.fetch(from: start, to: end, deviceAddress: deviceAddress, knownDeviceIdentifiers: knownDeviceIdentifiers) }
         }.value
         switch result {
         case .success(let observations):

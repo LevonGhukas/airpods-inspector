@@ -201,6 +201,9 @@ public struct LogObservations: Codable, Sendable, Hashable {
     public var unpublishEvents: [UnpublishEvent] = []
     /// Marketing name as logged (`PrNm AirPods 4 (ANC)`), latest seen.
     public var productName: String?
+    /// Device identifiers (UUIDs) learned to belong to the inspected AirPods. Passed into later,
+    /// shorter log windows so they can filter messages that carry only an identifier.
+    public var deviceIdentifiers: [String] = []
     /// The window that was queried (not necessarily the span of returned events).
     public var queriedFrom: Date?
     public var queriedTo: Date?
@@ -221,6 +224,7 @@ public struct LogObservations: Codable, Sendable, Hashable {
         firmware = Self.mergeSorted(firmware, other.firmware, by: \.observedAt)
         unpublishEvents = Self.mergeSorted(unpublishEvents, other.unpublishEvents, by: \.observedAt)
         productName = other.productName ?? productName
+        deviceIdentifiers = Array(Set(deviceIdentifiers).union(other.deviceIdentifiers)).sorted()
         queriedFrom = [queriedFrom, other.queriedFrom].compactMap { $0 }.min()
         queriedTo = [queriedTo, other.queriedTo].compactMap { $0 }.max()
     }

@@ -38,6 +38,11 @@ undocumented interface in any update. The app reports a source as *unavailable* 
   checks for exactly that.
 - Several firmware strings can appear for one set (`9B47`, `36.2.15`, `4.2.7` were observed). macOS
   does not say which component each belongs to.
+- **Other AirPods nearby are logged too.** Battery lines carry a Bluetooth address, but AACP reports
+  (`AACP battery info[UUID]`), some battery lines (`AADevice id: UUID`) and firmware lines carry only a
+  device UUID. During development a second set (AirPods Pro) connected and its "Left: Charging" was at
+  first counted as the inspected set's left earbud. The parser now learns UUID → address from battery
+  lines (which contain both) and filters every message type; lines that name no device are dropped.
 - In zsh, `log` is a shell builtin. Call `/usr/bin/log`.
 
 ## Interfaces tested and rejected
