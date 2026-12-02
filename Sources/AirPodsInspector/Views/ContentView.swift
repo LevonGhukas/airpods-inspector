@@ -60,6 +60,9 @@ struct ContentView: View {
             .navigationTitle(section?.rawValue ?? "")
             .navigationSubtitle(model.statusMessage)
         }
+        .sheet(isPresented: Bindable(model).showDeviceChooser) {
+            DeviceChooserView()
+        }
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 DevicePicker()
@@ -180,29 +183,20 @@ extension Date {
     var relative: String { formatted(.relative(presentation: .named)) }
 }
 
-/// Chooses which AirPods set is diagnosed when the Mac knows more than one.
+/// Toolbar button showing the inspected set; opens the chooser.
 struct DevicePicker: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let devices = model.knownAirPods
-        if devices.count > 1 {
-            Menu {
-                ForEach(devices, id: \.address) { device in
-                    Button {
-                        if let address = device.address { Task { await model.selectDevice(address: address) } }
-                    } label: {
-                        Text("\(device.name)\(device.isConnected ? " (connected)" : "")")
-                    }
-                }
+        if !devices.isEmpty {
+            Button {
+                model.showDeviceChooser = true
             } label: {
                 Label("Inspecting: \(model.snapshot?.primaryAirPods?.name ?? "not paired")", systemImage: "airpods")
             }
-            .help("\(devices.count) AirPods sets are known to this Mac. Choose which one to diagnose.")
+            .help("Choose which AirPods set to diagnose (\(devices.count) known to this Mac)")
             .disabled(model.isLoading)
-        } else if let device = devices.first {
-            Label(device.name, systemImage: "airpods")
-                .foregroundStyle(.secondary)
         }
     }
 }

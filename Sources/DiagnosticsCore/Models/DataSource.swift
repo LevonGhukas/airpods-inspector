@@ -7,6 +7,7 @@ public enum SourceKind: String, Codable, Sendable, CaseIterable {
     case accessoryPowerSources
     case systemProfiler
     case ioBluetooth
+    case usb
     /// Values typed in by the user (e.g. model numbers printed on the parts).
     case userInput
     /// Synthetic data used by tests and previews. Never produced by a live adapter.
@@ -18,6 +19,7 @@ public enum SourceKind: String, Codable, Sendable, CaseIterable {
         case .accessoryPowerSources: "IOKit accessory power sources"
         case .systemProfiler: "system_profiler SPBluetoothDataType"
         case .ioBluetooth: "IOBluetooth framework"
+        case .usb: "system_profiler SPUSBHostDataType"
         case .userInput: "Entered by user"
         case .mock: "MOCK DATA"
         }
@@ -29,6 +31,7 @@ public enum SourceKind: String, Codable, Sendable, CaseIterable {
         case .accessoryPowerSources: .undocumentedAPI
         case .systemProfiler: .publicToolUndocumentedFormat
         case .ioBluetooth: .publicAPI
+        case .usb: .publicToolUndocumentedFormat
         case .userInput: .userDeclared
         case .mock: .mockData
         }

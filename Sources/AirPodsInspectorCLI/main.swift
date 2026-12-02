@@ -8,7 +8,8 @@ Usage: airpods-inspector-cli [options]
 
   --hours N          Hours of unified-log history to analyse (default 72)
   --device ADDRESS   Bluetooth address of the AirPods set to diagnose, if the Mac knows several
-                     (default: the connected set, otherwise the first one)
+                     (default: the set whose case is on a cable, then a Bluetooth-connected set,
+                     then the first one)
   --json PATH        Write the JSON report to PATH
   --html PATH        Write the HTML report to PATH
   --redact           Replace device names, Bluetooth addresses and serial numbers in exported files
@@ -90,7 +91,13 @@ if options.earbudStatus == nil { print(progress, terminator: "") } else { FileHa
 
 let snapshot = await Inspector().inspect(logHistory: options.hours * 3600, preferredAddress: options.deviceAddress)
 if snapshot.airPodsDevices.count > 1 {
-    let list = snapshot.airPodsDevices.map { "\($0.address ?? "?")  \($0.name)\($0.address?.uppercased() == snapshot.targetAddress ? "  ← inspected" : "")" }
+    let list = snapshot.airPodsDevices.map { device -> String in
+        var line = "\(device.address ?? "?")  \(device.name)"
+        if device.isConnected { line += "  [Bluetooth connected]" }
+        if snapshot.isConnectedByCable(device) { line += "  [case on cable]" }
+        if device.address?.uppercased() == snapshot.targetAddress { line += "  ← inspected" }
+        return line
+    }
     FileHandle.standardError.write(Data("This Mac knows \(snapshot.airPodsDevices.count) AirPods sets (choose with --device):\n  \(list.joined(separator: "\n  "))\n".utf8))
 }
 let context = DiagnosticContext(snapshot: snapshot, declaredModels: options.models)

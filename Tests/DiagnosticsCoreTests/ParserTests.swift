@@ -251,6 +251,55 @@ final class TargetSelectionTests: XCTestCase {
     }
 }
 
+/// Charging cases connected by cable (synthetic MOCK system_profiler output).
+final class USBCaseTests: XCTestCase {
+    // macOS 15+ (SPUSBHostDataType) key names, nested like the real output.
+    private let hostJSON = #"""
+    {"SPUSBHostDataType":[{"_name":"USB 3.1 Bus","_items":[{"_name":"USB2.1 Hub","_items":[
+      {"_name":"MagSafe Charging Case (USB-C)","USBDeviceKeyVendorID":"0x05ac","USBDeviceKeyProductID":"0x139e","USBDeviceKeySerialNumber":"MOCKSETPRO"},
+      {"_name":"Keyboard","USBDeviceKeyVendorID":"0x05ac","USBDeviceKeySerialNumber":"MOCKKEYBOARD"},
+      {"_name":"Charging Case Clone","USBDeviceKeyVendorID":"0x1234","USBDeviceKeySerialNumber":"MOCKCLONE"}]}]}]}
+    """#
+    // Older macOS (SPUSBDataType) key names.
+    private let legacyJSON = #"""
+    {"SPUSBDataType":[{"_name":"USB31Bus","_items":[{"_name":"Wireless Charging Case","vendor_id":"apple_vendor_id (0x05ac)","product_id":"0x13a0","serial_num":"MOCKSET4"}]}]}
+    """#
+
+    func testFindsOnlyAppleChargingCases() throws {
+        let cases = try USBParser.chargingCases(from: Data(hostJSON.utf8))
+        XCTAssertEqual(cases.map(\.serialNumber), ["MOCKSETPRO"])
+        XCTAssertEqual(cases.first?.productID, "0x139e")
+    }
+
+    func testLegacyKeyNamesAreSupported() throws {
+        XCTAssertEqual(try USBParser.chargingCases(from: Data(legacyJSON.utf8)).map(\.serialNumber), ["MOCKSET4"])
+    }
+
+    func testCableConnectedSetIsMatchedBySerialAndPreferred() {
+        let set4 = ProfiledDevice(name: "Test AirPods", address: "AA:BB:CC:DD:EE:01", isConnected: true,
+                                  vendorID: "0x004C", serialNumber: "MOCKSET4", serialNumberLeft: "L1")
+        let pro = ProfiledDevice(name: "Other AirPods Pro", address: "AA:BB:CC:DD:EE:99", isConnected: false,
+                                 vendorID: "0x004C", serialNumber: "MOCKSETPRO", serialNumberLeft: "L2")
+        let usb = [USBChargingCase(name: "MagSafe Charging Case (USB-C)", productID: "0x139e", serialNumber: "mocksetpro")]
+        let snapshot = InspectionSnapshot(capturedAt: Date(), profiledDevices: [set4, pro], usbCases: usb)
+        XCTAssertTrue(snapshot.isConnectedByCable(pro))
+        XCTAssertFalse(snapshot.isConnectedByCable(set4))
+        // Cable beats Bluetooth when nothing was chosen.
+        XCTAssertEqual(snapshot.primaryAirPods?.name, "Other AirPods Pro")
+        // An explicit choice beats both.
+        var chosen = snapshot
+        chosen.targetAddress = "AA:BB:CC:DD:EE:01"
+        XCTAssertEqual(chosen.primaryAirPods?.name, "Test AirPods")
+    }
+
+    func testDeviceWithoutSerialIsNeverMatched() {
+        let noSerial = ProfiledDevice(name: "X", address: "AA:BB:CC:DD:EE:02", isConnected: false, vendorID: "0x004C", serialNumberLeft: "L")
+        let snapshot = InspectionSnapshot(capturedAt: Date(), profiledDevices: [noSerial],
+                                          usbCases: [USBChargingCase(name: "Case", productID: nil, serialNumber: "")])
+        XCTAssertFalse(snapshot.isConnectedByCable(noSerial))
+    }
+}
+
 final class ModelCatalogTests: XCTestCase {
     func testAirPods4ANCPartsAreOneFamily() {
         let verdict = ModelCatalog.check(DeclaredModels(left: "A3056", right: "a3055 ", chargingCase: "A3059"))

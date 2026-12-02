@@ -17,21 +17,19 @@ final class AppModel {
     var lastError: String?
 
     // MARK: Settings (persisted)
-    /// Bluetooth address of the AirPods set to diagnose. Remembered, so the app never silently
-    /// switches to another set that connects later.
-    var selectedDeviceAddress: String? {
-        didSet { UserDefaults.standard.set(selectedDeviceAddress, forKey: Keys.selectedDeviceAddress) }
-    }
+    /// Bluetooth address of the AirPods set to diagnose during this run. Kept for the whole run, so
+    /// the app never silently switches to another set that connects later. Not saved between runs:
+    /// every launch starts clean and asks again when several sets are known.
+    var selectedDeviceAddress: String?
+    /// Shows the device chooser (opened at launch when the Mac knows several AirPods sets).
+    var showDeviceChooser = false
+    private var hasOfferedChooser = false
     var historyHours: Double {
         didSet { UserDefaults.standard.set(historyHours, forKey: Keys.historyHours) }
     }
-    var declaredModels: DeclaredModels {
-        didSet {
-            if let data = try? JSONEncoder().encode(declaredModels) {
-                UserDefaults.standard.set(data, forKey: Keys.declaredModels)
-            }
-            rerunEngine()
-        }
+    /// Model numbers typed in by the user. Device-specific, so not saved between runs.
+    var declaredModels = DeclaredModels() {
+        didSet { rerunEngine() }
     }
 
     // MARK: Live monitoring
@@ -78,15 +76,12 @@ final class AppModel {
     }
 
     init() {
-        selectedDeviceAddress = UserDefaults.standard.string(forKey: Keys.selectedDeviceAddress)
+        // Clean start: remove device-specific state saved by earlier versions or runs, so no previous
+        // device is shown. (Only the app's own settings; the macOS system log is never touched.)
+        UserDefaults.standard.removeObject(forKey: Keys.selectedDeviceAddress)
+        UserDefaults.standard.removeObject(forKey: Keys.declaredModels)
         let storedHours = UserDefaults.standard.double(forKey: Keys.historyHours)
         historyHours = storedHours > 0 ? storedHours : 72
-        if let data = UserDefaults.standard.data(forKey: Keys.declaredModels),
-           let models = try? JSONDecoder().decode(DeclaredModels.self, from: data) {
-            declaredModels = models
-        } else {
-            declaredModels = DeclaredModels()
-        }
     }
 
     // MARK: - Derived
@@ -124,6 +119,11 @@ final class AppModel {
             selectedDeviceAddress = fresh.targetAddress
         }
         snapshot = fresh
+        // Once per run: if several sets are known, let the user confirm which one to inspect.
+        if !hasOfferedChooser, fresh.airPodsDevices.count > 1 {
+            hasOfferedChooser = true
+            showDeviceChooser = true
+        }
         rerunEngine()
         let unavailable = fresh.sourceStatuses.filter { !$0.available }
         if !unavailable.isEmpty {
@@ -142,11 +142,17 @@ final class AppModel {
             await refresh()
             return
         }
+        // No target set: nothing can be attributed (see Inspector.inspect). A full refresh will
+        // pick up a set as soon as one is paired again.
+        guard let targetAddress = current.targetAddress else {
+            statusMessage = "No AirPods set paired or selected"
+            return
+        }
         let now = Date()
         // Overlap by a minute so events logged slightly late are not missed (duplicates are merged away).
         let since = (current.log.queriedTo ?? now.addingTimeInterval(-300)).addingTimeInterval(-60)
         let (log, logStatus) = await inspector.fetchLog(
-            from: since, to: nil, deviceAddress: current.targetAddress ?? current.primaryAirPods?.address,
+            from: since, to: nil, deviceAddress: targetAddress,
             knownDeviceIdentifiers: Set(current.log.deviceIdentifiers))
         current.log.merge(log)
         // After the merge, so identifiers learned in this window help match the power sources.

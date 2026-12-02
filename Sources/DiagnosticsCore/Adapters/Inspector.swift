@@ -7,9 +7,11 @@ public struct Inspector: Sendable {
     public let unifiedLog: UnifiedLogAdapter
     public let powerSources: AccessoryPowerSourceAdapter
     public let bluetooth: BluetoothAdapter
+    public let usb: USBAdapter
 
     public init(runner: any CommandRunning = ProcessCommandRunner()) {
         systemProfiler = SystemProfilerAdapter(runner: runner)
+        usb = USBAdapter(runner: runner)
         unifiedLog = UnifiedLogAdapter(runner: runner)
         powerSources = AccessoryPowerSourceAdapter()
         bluetooth = BluetoothAdapter()
@@ -22,9 +24,22 @@ public struct Inspector: Sendable {
         var snapshot = InspectionSnapshot(capturedAt: now)
 
         // 1. system_profiler first: it provides the Bluetooth address used to filter log events.
+        //    The USB scan (which case is on a cable) runs at the same time.
+        async let usbResult = Task.detached { [usb] in Result { try usb.fetch() } }.value
         let profiler = await Task.detached { [systemProfiler] in
             Result { try systemProfiler.fetch() }
         }.value
+        switch await usbResult {
+        case .success(let cases):
+            snapshot.usbCases = cases
+            snapshot.sourceStatuses.append(SourceStatus(
+                kind: .usb, available: true, itemCount: cases.count,
+                detail: cases.isEmpty ? "No AirPods case connected by cable" : "Connected by cable: \(cases.map(\.name).joined(separator: ", "))",
+                checkedAt: now))
+        case .failure(let error):
+            snapshot.sourceStatuses.append(SourceStatus(
+                kind: .usb, available: false, itemCount: 0, detail: error.localizedDescription, checkedAt: now))
+        }
         switch profiler {
         case .success(let devices):
             snapshot.profiledDevices = devices
@@ -39,21 +54,30 @@ public struct Inspector: Sendable {
                 detail: error.localizedDescription, checkedAt: now))
         }
         snapshot.targetAddress = preferredAddress?.uppercased()
-            ?? InspectionSnapshot.defaultTarget(in: snapshot.airPodsDevices)?.address?.uppercased()
-        let address = snapshot.targetAddress
+            ?? InspectionSnapshot.defaultTarget(in: snapshot.airPodsDevices, usbCases: snapshot.usbCases)?.address?.uppercased()
         let deviceName = snapshot.primaryAirPods?.name
 
-        // 2. Log history (slow) in the background while IOBluetooth runs on the main thread.
-        async let logResult = fetchLog(from: now.addingTimeInterval(-logHistory), to: nil, deviceAddress: address)
-
-        // 3. IOBluetooth must be used from the main thread.
+        // 2. IOBluetooth must be used from the main thread.
         let paired = await MainActor.run { bluetooth.pairedDevices() }
         snapshot.pairedDevices = paired
         snapshot.sourceStatuses.append(SourceStatus(
             kind: .ioBluetooth, available: true, itemCount: paired.count,
             detail: "\(paired.count) paired device(s), \(paired.filter(\.isConnected).count) connected", checkedAt: now))
 
-        let (log, logStatus) = await logResult
+        // Without a target set, log events and power sources cannot be attributed to any set:
+        // reading them unfiltered would mix in whatever AirPods happen to be nearby.
+        guard let address = snapshot.targetAddress else {
+            let detail = "Skipped: no AirPods set is paired or selected, so events cannot be attributed to a set"
+            snapshot.sourceStatuses.append(SourceStatus(kind: .unifiedLog, available: true, itemCount: 0, detail: detail, checkedAt: now))
+            snapshot.sourceStatuses.append(SourceStatus(kind: .accessoryPowerSources, available: true, itemCount: 0, detail: detail, checkedAt: now))
+            snapshot.sourceStatuses.sort { $0.kind.rawValue < $1.kind.rawValue }
+            return snapshot
+        }
+
+        // 3. Log history for the target set only.
+        let logResult = await fetchLog(from: now.addingTimeInterval(-logHistory), to: nil, deviceAddress: address)
+
+        let (log, logStatus) = logResult
         snapshot.log = log
         snapshot.sourceStatuses.append(logStatus)
 

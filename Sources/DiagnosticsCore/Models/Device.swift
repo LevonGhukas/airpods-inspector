@@ -77,6 +77,21 @@ public struct ProfiledDevice: Codable, Sendable, Hashable {
     }
 }
 
+/// An AirPods charging case connected to the Mac with a cable, as listed by `system_profiler SPUSBHostDataType`.
+/// Its USB serial number equals the set serial number Bluetooth reports (`device_serialNumber`),
+/// which is how a cable-connected case is matched to its AirPods set (verified on macOS 26.5).
+public struct USBChargingCase: Codable, Sendable, Hashable {
+    public var name: String
+    public var productID: String?
+    public var serialNumber: String
+
+    public init(name: String, productID: String?, serialNumber: String) {
+        self.name = name
+        self.productID = productID
+        self.serialNumber = serialNumber
+    }
+}
+
 /// A paired device as returned by the public IOBluetooth API.
 public struct PairedBluetoothDevice: Codable, Sendable, Hashable {
     public var name: String
@@ -129,13 +144,16 @@ public struct InspectionSnapshot: Codable, Sendable {
     /// Bluetooth address of the AirPods set being diagnosed. When set, only that set is used, even if
     /// it is no longer paired (then `primaryAirPods` is nil, which correctly means "not paired").
     public var targetAddress: String?
+    /// Charging cases connected by cable.
+    public var usbCases: [USBChargingCase]
 
     public init(
         capturedAt: Date, profiledDevices: [ProfiledDevice] = [], pairedDevices: [PairedBluetoothDevice] = [],
         powerSourceReadings: [BatteryReading] = [], log: LogObservations = LogObservations(),
-        sourceStatuses: [SourceStatus] = [], targetAddress: String? = nil
+        sourceStatuses: [SourceStatus] = [], targetAddress: String? = nil, usbCases: [USBChargingCase] = []
     ) {
         self.targetAddress = targetAddress?.uppercased()
+        self.usbCases = usbCases
         self.capturedAt = capturedAt
         self.profiledDevices = profiledDevices
         self.pairedDevices = pairedDevices
@@ -152,11 +170,24 @@ public struct InspectionSnapshot: Codable, Sendable {
         if let targetAddress {
             return airPodsDevices.first { $0.address?.uppercased() == targetAddress }
         }
-        return Self.defaultTarget(in: airPodsDevices)
+        return Self.defaultTarget(in: airPodsDevices, usbCases: usbCases)
     }
 
-    /// Default when the user has not chosen: the connected set if any, otherwise the first known.
-    public static func defaultTarget(in devices: [ProfiledDevice]) -> ProfiledDevice? {
-        devices.first(where: \.isConnected) ?? devices.first
+    /// True if this set's charging case is connected to the Mac by cable.
+    public func isConnectedByCable(_ device: ProfiledDevice) -> Bool {
+        Self.isConnectedByCable(device, usbCases: usbCases)
+    }
+
+    static func isConnectedByCable(_ device: ProfiledDevice, usbCases: [USBChargingCase]) -> Bool {
+        guard let serial = device.serialNumber?.uppercased(), !serial.isEmpty else { return false }
+        return usbCases.contains { $0.serialNumber.uppercased() == serial }
+    }
+
+    /// Default when the user has not chosen: the set whose case is on a cable, then a set connected
+    /// over Bluetooth, then the first known.
+    public static func defaultTarget(in devices: [ProfiledDevice], usbCases: [USBChargingCase] = []) -> ProfiledDevice? {
+        devices.first { isConnectedByCable($0, usbCases: usbCases) }
+            ?? devices.first(where: \.isConnected)
+            ?? devices.first
     }
 }
